@@ -40,7 +40,7 @@ dependencies {
 
     // Testing
     testImplementation(kotlin("test-junit5"))
-    testImplementation("org.mockito:mockito-core:5.24.0")
+    testImplementation("org.mockito:mockito-core:5.25.0")
     testImplementation("com.github.MilkBowl:VaultAPI:1.7") {
         exclude(group = "org.bukkit", module = "bukkit")
     }
