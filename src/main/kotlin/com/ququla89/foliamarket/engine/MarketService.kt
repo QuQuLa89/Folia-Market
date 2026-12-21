@@ -50,10 +50,7 @@ class MarketService(
     /**
      * Lists the item currently held in the player's main hand.
      */
-    fun listItem(
-        player: Player,
-        price: Double,
-    ): CompletableFuture<Boolean> {
+    fun listItem(player: Player, price: Double): CompletableFuture<Boolean> {
         val future = CompletableFuture<Boolean>()
         val prefix = getPrefix()
 
@@ -188,10 +185,7 @@ class MarketService(
     /**
      * Atomically purchases an item from the market using Compare-And-Swap (CAS).
      */
-    fun purchaseItem(
-        buyer: Player,
-        itemId: Long,
-    ): CompletableFuture<Boolean> {
+    fun purchaseItem(buyer: Player, itemId: Long): CompletableFuture<Boolean> {
         val future = CompletableFuture<Boolean>()
         val prefix = getPrefix()
 
@@ -207,7 +201,9 @@ class MarketService(
             var delivered = false
             try {
                 val item = dao.getItemById(itemId)
-                if (item == null || item.status != MarketItemStatus.ACTIVE || item.expiresAt <= System.currentTimeMillis()) {
+                if (item == null || item.status != MarketItemStatus.ACTIVE ||
+                    item.expiresAt <= System.currentTimeMillis()
+                ) {
                     scheduler.runAtEntity(buyer) {
                         MessageUtil.send(
                             buyer,
@@ -367,10 +363,14 @@ class MarketService(
         scheduler.runAsync {
             try {
                 if (charged) check(economyService.deposit(buyer, item.price)) { "Buyer refund failed" }
-                check(dao.casUpdateStatus(itemId, MarketItemStatus.SOLD, MarketItemStatus.ACTIVE)) { "Sale rollback failed" }
+                check(dao.casUpdateStatus(itemId, MarketItemStatus.SOLD, MarketItemStatus.ACTIVE)) {
+                    "Sale rollback failed"
+                }
                 future.complete(false)
             } catch (error: Exception) {
-                logger.severe("Purchase recovery required: item=$itemId buyer=${buyer.uniqueId} price=${item.price}: ${error.message}")
+                logger.severe(
+                    "Purchase recovery required: item=$itemId buyer=${buyer.uniqueId} price=${item.price}: ${error.message}",
+                )
                 future.completeExceptionally(error)
             }
         }
@@ -379,10 +379,7 @@ class MarketService(
     /**
      * Cancels an active listing and returns the item to the seller.
      */
-    fun cancelListing(
-        seller: Player,
-        itemId: Long,
-    ): CompletableFuture<Boolean> {
+    fun cancelListing(seller: Player, itemId: Long): CompletableFuture<Boolean> {
         val future = CompletableFuture<Boolean>()
         val prefix = getPrefix()
 
@@ -433,10 +430,14 @@ class MarketService(
                 val restore = {
                     scheduler.runAsync {
                         try {
-                            check(dao.casUpdateStatus(itemId, MarketItemStatus.CANCELLED, currentStatus)) { "Cancellation rollback failed" }
+                            check(dao.casUpdateStatus(itemId, MarketItemStatus.CANCELLED, currentStatus)) {
+                                "Cancellation rollback failed"
+                            }
                             future.complete(false)
                         } catch (error: Exception) {
-                            logger.severe("Cancellation recovery required: item=$itemId seller=${seller.uniqueId}: ${error.message}")
+                            logger.severe(
+                                "Cancellation recovery required: item=$itemId seller=${seller.uniqueId}: ${error.message}",
+                            )
                             future.completeExceptionally(error)
                         }
                     }
@@ -468,10 +469,7 @@ class MarketService(
      * Safely returns an item to the player's inventory or drops it at their location if full.
      * Returns true if any items were dropped on the ground.
      */
-    fun returnItemToPlayer(
-        player: Player,
-        item: ItemStack,
-    ): Boolean {
+    fun returnItemToPlayer(player: Player, item: ItemStack): Boolean {
         val leftover = player.inventory.addItem(item)
         if (leftover.isNotEmpty()) {
             for (left in leftover.values) {

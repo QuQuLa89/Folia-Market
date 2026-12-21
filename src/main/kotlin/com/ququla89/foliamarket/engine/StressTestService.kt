@@ -106,7 +106,9 @@ class StressTestService(
                     "<yellow>出品 <b>#$itemId</b> に対して <b>$threadCount</b> スレッドでの並行購入ストレステストを開始します...</yellow>",
                     prefix = prefix,
                 )
-                logger.info("[FoliaMarket] Starting concurrent stress test on item #$itemId with $threadCount threads...")
+                logger.info(
+                    "[FoliaMarket] Starting concurrent stress test on item #$itemId with $threadCount threads...",
+                )
 
                 // 2. Perform synchronized concurrent execution
                 val result = executeTest(itemId, threadCount)
@@ -140,10 +142,7 @@ class StressTestService(
      * Synchronously executes concurrent purchase attempts across multiple synchronized threads.
      * Accessible for direct unit testing.
      */
-    fun executeTest(
-        itemId: Long,
-        threadCount: Int,
-    ): StressTestResult {
+    fun executeTest(itemId: Long, threadCount: Int): StressTestResult {
         val readyGate = CountDownLatch(threadCount)
         val startGate = CountDownLatch(1)
         val doneGate = CountDownLatch(threadCount)
@@ -174,7 +173,9 @@ class StressTestService(
 
                         // 1. Transaction pre-check: verify item status
                         val item = dao.getItemById(itemId)
-                        if (item == null || item.status != MarketItemStatus.ACTIVE || item.expiresAt <= System.currentTimeMillis()) {
+                        if (item == null || item.status != MarketItemStatus.ACTIVE ||
+                            item.expiresAt <= System.currentTimeMillis()
+                        ) {
                             alreadySoldCount.incrementAndGet()
                             return@submit
                         }
@@ -238,10 +239,7 @@ class StressTestService(
     /**
      * Formats and sends the stress test report using MiniMessage.
      */
-    fun sendReport(
-        sender: Audience,
-        result: StressTestResult,
-    ) {
+    fun sendReport(sender: Audience, result: StressTestResult) {
         val line = "<dark_gray>--------------------------------------------------</dark_gray>"
         MessageUtil.send(sender, line)
         MessageUtil.send(

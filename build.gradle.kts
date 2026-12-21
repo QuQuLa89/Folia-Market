@@ -3,6 +3,7 @@ import org.gradle.api.file.DuplicatesStrategy
 plugins {
     kotlin("jvm") version "2.4.21"
     id("com.gradleup.shadow") version "9.6.1"
+    id("org.jlleitschuh.gradle.ktlint") version "15.0.1"
 }
 
 group = "com.ququla89"
@@ -15,8 +16,6 @@ repositories {
     maven("https://repo.papermc.io/repository/maven-public/")
     maven("https://jitpack.io")
 }
-
-val ktlint: NamedDomainObjectProvider<Configuration> = configurations.register("ktlint")
 
 dependencies {
     // Paper API (compileOnly)
@@ -35,9 +34,6 @@ dependencies {
     implementation("com.zaxxer:HikariCP:7.1.0")
     implementation("org.xerial:sqlite-jdbc:3.54.1.0")
 
-    // Ktlint CLI for formatting & verification
-    add(ktlint.name, "com.pinterest.ktlint:ktlint-cli:1.8.0")
-
     // Testing
     testImplementation(kotlin("test-junit5"))
     testImplementation("org.mockito:mockito-core:5.25.0")
@@ -50,6 +46,11 @@ dependencies {
 
 kotlin {
     jvmToolchain(21)
+}
+
+ktlint {
+    version.set("1.8.0")
+    verbose.set(true)
 }
 
 tasks {
@@ -81,21 +82,5 @@ tasks {
 
     test {
         useJUnitPlatform()
-    }
-
-    register<JavaExec>("ktlintCheck") {
-        group = "verification"
-        description = "Check Kotlin code style using ktlint."
-        classpath = ktlint.get()
-        mainClass.set("com.pinterest.ktlint.Main")
-        args = listOf("src/**/*.kt")
-    }
-
-    register<JavaExec>("ktlintFormat") {
-        group = "formatting"
-        description = "Format Kotlin code using ktlint."
-        classpath = ktlint.get()
-        mainClass.set("com.pinterest.ktlint.Main")
-        args = listOf("-F", "src/**/*.kt")
     }
 }

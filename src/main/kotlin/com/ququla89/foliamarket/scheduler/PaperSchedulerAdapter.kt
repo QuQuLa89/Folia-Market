@@ -10,14 +10,8 @@ import org.bukkit.scheduler.BukkitTask
 /**
  * Standard Bukkit scheduler adapter fallback for Paper environments.
  */
-class PaperSchedulerAdapter(
-    private val plugin: Plugin,
-) : SchedulerAdapter {
-    override fun runAtEntity(
-        entity: Entity,
-        retired: (() -> Unit)?,
-        task: Runnable,
-    ) {
+class PaperSchedulerAdapter(private val plugin: Plugin) : SchedulerAdapter {
+    override fun runAtEntity(entity: Entity, retired: (() -> Unit)?, task: Runnable) {
         Bukkit.getScheduler().runTask(
             plugin,
             Runnable {
@@ -30,10 +24,7 @@ class PaperSchedulerAdapter(
         )
     }
 
-    override fun runAtLocation(
-        location: Location,
-        task: Runnable,
-    ) {
+    override fun runAtLocation(location: Location, task: Runnable) {
         Bukkit.getScheduler().runTask(plugin, task)
     }
 
@@ -45,11 +36,7 @@ class PaperSchedulerAdapter(
         Bukkit.getScheduler().runTaskAsynchronously(plugin, task)
     }
 
-    override fun runTimerAsync(
-        intervalTicks: Long,
-        delayTicks: Long,
-        task: Runnable,
-    ): AutoCloseable {
+    override fun runTimerAsync(intervalTicks: Long, delayTicks: Long, task: Runnable): AutoCloseable {
         val bukkitTask: BukkitTask =
             Bukkit.getScheduler().runTaskTimerAsynchronously(
                 plugin,

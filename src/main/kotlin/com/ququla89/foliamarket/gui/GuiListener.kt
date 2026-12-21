@@ -18,10 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Event listener protecting marketplace GUIs against illicit clicks and routing user actions.
  */
-class GuiListener(
-    private val marketGui: MarketGui,
-    private val marketService: MarketService,
-) : Listener {
+class GuiListener(private val marketGui: MarketGui, private val marketService: MarketService) : Listener {
     private val clickDebounce = ConcurrentHashMap<UUID, Long>()
 
     @EventHandler(priority = EventPriority.HIGHEST)

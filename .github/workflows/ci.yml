@@ -23,11 +23,5 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Verify code style with ktlint
-        run: ./gradlew ktlintCheck
-
-      - name: Run unit tests
-        run: ./gradlew test
-
-      - name: Build shadow JAR
-        run: ./gradlew build
+      - name: Run ktlint, tests, and build shadow JAR
+        run: ./gradlew check build

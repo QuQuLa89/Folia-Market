@@ -155,27 +155,20 @@ class FoliaMarketPlugin : JavaPlugin() {
                 "/market [search <キーワード>|sell <価格>|listings|reload|debug stress <ID>]",
                 listOf("foliamarket", "fm"),
             ) {
-                override fun execute(
-                    sender: CommandSender,
-                    commandLabel: String,
-                    args: Array<out String>,
-                ): Boolean = marketCommand.onCommand(sender, this, commandLabel, args)
+                override fun execute(sender: CommandSender, commandLabel: String, args: Array<out String>): Boolean =
+                    marketCommand.onCommand(sender, this, commandLabel, args)
 
-                override fun tabComplete(
-                    sender: CommandSender,
-                    alias: String,
-                    args: Array<out String>,
-                ): List<String> = marketCommand.onTabComplete(sender, this, alias, args)
+                override fun tabComplete(sender: CommandSender, alias: String, args: Array<out String>): List<String> =
+                    marketCommand.onTabComplete(sender, this, alias, args)
             }
 
         server.commandMap.register("foliamarket", bukkitCommand)
     }
 
-    private fun detectFolia(): Boolean =
-        try {
-            Class.forName("io.papermc.paper.threadedregions.RegionizedServer")
-            true
-        } catch (e: ClassNotFoundException) {
-            false
-        }
+    private fun detectFolia(): Boolean = try {
+        Class.forName("io.papermc.paper.threadedregions.RegionizedServer")
+        true
+    } catch (e: ClassNotFoundException) {
+        false
+    }
 }

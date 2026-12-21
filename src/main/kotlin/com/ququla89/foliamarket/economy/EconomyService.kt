@@ -9,10 +9,7 @@ import java.util.logging.Logger
 /**
  * Service managing Vault economy integration with safe fallback when absent.
  */
-class EconomyService(
-    private val plugin: Plugin,
-    private val logger: Logger,
-) {
+class EconomyService(private val plugin: Plugin, private val logger: Logger) {
     private var vaultEconomy: Economy? = null
 
     init {
@@ -48,18 +45,12 @@ class EconomyService(
     /**
      * Checks if a player has at least the specified amount.
      */
-    fun has(
-        player: OfflinePlayer,
-        amount: Double,
-    ): Boolean = vaultEconomy?.has(player, amount) ?: false
+    fun has(player: OfflinePlayer, amount: Double): Boolean = vaultEconomy?.has(player, amount) ?: false
 
     /**
      * Withdraws funds from a player account.
      */
-    fun withdraw(
-        player: OfflinePlayer,
-        amount: Double,
-    ): Boolean {
+    fun withdraw(player: OfflinePlayer, amount: Double): Boolean {
         val econ = vaultEconomy ?: return false
         val response = econ.withdrawPlayer(player, amount)
         return response.transactionSuccess()
@@ -68,10 +59,7 @@ class EconomyService(
     /**
      * Deposits funds into a player account.
      */
-    fun deposit(
-        player: OfflinePlayer,
-        amount: Double,
-    ): Boolean {
+    fun deposit(player: OfflinePlayer, amount: Double): Boolean {
         val econ = vaultEconomy ?: return false
         val response = econ.depositPlayer(player, amount)
         return response.transactionSuccess()

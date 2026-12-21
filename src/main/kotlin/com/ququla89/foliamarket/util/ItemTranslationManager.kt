@@ -102,10 +102,7 @@ object ItemTranslationManager {
      * - Official Japanese translation (if available)
      * - Formatted English material name (fallback)
      */
-    fun getDisplayName(
-        material: Material,
-        customName: String? = null,
-    ): String {
+    fun getDisplayName(material: Material, customName: String? = null): String {
         if (!customName.isNullOrBlank()) {
             return customName
         }
@@ -141,10 +138,7 @@ object ItemTranslationManager {
      * - Formatted English names (e.g. DIAMOND SWORD, diamond sword)
      * Duplicate entries are omitted.
      */
-    fun buildSearchIndex(
-        material: Material,
-        customName: String? = null,
-    ): String {
+    fun buildSearchIndex(material: Material, customName: String? = null): String {
         val parts = LinkedHashSet<String>()
 
         // 1. Custom display name (plain text)
