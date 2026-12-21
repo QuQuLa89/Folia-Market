@@ -10,19 +10,12 @@ interface SchedulerAdapter {
     /**
      * Executes a task in the thread context owned by the specified entity.
      */
-    fun runAtEntity(
-        entity: Entity,
-        retired: (() -> Unit)? = null,
-        task: Runnable,
-    )
+    fun runAtEntity(entity: Entity, retired: (() -> Unit)? = null, task: Runnable)
 
     /**
      * Executes a task in the region thread context of the specified location.
      */
-    fun runAtLocation(
-        location: Location,
-        task: Runnable,
-    )
+    fun runAtLocation(location: Location, task: Runnable)
 
     /**
      * Executes a task in the global server context.
@@ -42,11 +35,7 @@ interface SchedulerAdapter {
      * @param task the runnable task
      * @return an AutoCloseable handle to cancel the task
      */
-    fun runTimerAsync(
-        intervalTicks: Long,
-        delayTicks: Long = 0L,
-        task: Runnable,
-    ): AutoCloseable
+    fun runTimerAsync(intervalTicks: Long, delayTicks: Long = 0L, task: Runnable): AutoCloseable
 
     /**
      * Cancels all tasks scheduled by this adapter.

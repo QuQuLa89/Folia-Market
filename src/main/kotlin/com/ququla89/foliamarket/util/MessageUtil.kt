@@ -16,10 +16,7 @@ object MessageUtil {
     /**
      * Parses a MiniMessage formatted string into a Kyori Component.
      */
-    fun parse(
-        text: String?,
-        placeholders: Map<String, String> = emptyMap(),
-    ): Component {
+    fun parse(text: String?, placeholders: Map<String, String> = emptyMap()): Component {
         val tags = placeholders.keys.withIndex().associate { (index, key) -> key to "market_value_$index" }
         val processed =
             Regex("\\{([^{}]+)}").replace(text ?: "") { match ->
@@ -37,12 +34,7 @@ object MessageUtil {
     /**
      * Sends a formatted MiniMessage to an audience (e.g. Player, Console).
      */
-    fun send(
-        audience: Audience,
-        text: String?,
-        placeholders: Map<String, String> = emptyMap(),
-        prefix: String = "",
-    ) {
+    fun send(audience: Audience, text: String?, placeholders: Map<String, String> = emptyMap(), prefix: String = "") {
         val raw = text ?: ""
         val fullMessage =
             if (prefix.isNotEmpty() && !raw.startsWith(prefix)) {
@@ -68,7 +60,13 @@ object MessageUtil {
         audience.sendMessage(parse(line))
         audience.sendMessage(parse("<gradient:#f12711:#f5af19><b>        ★ 取引完了レシート ★</b></gradient>"))
         audience.sendMessage(
-            parse("<gray>購入アイテム: <white>{item} × {amount}</white></gray>", mapOf("item" to itemName, "amount" to amount.toString())),
+            parse(
+                "<gray>購入アイテム: <white>{item} × {amount}</white></gray>",
+                mapOf(
+                    "item" to itemName,
+                    "amount" to amount.toString(),
+                ),
+            ),
         )
         audience.sendMessage(parse("<gray>出品者: <yellow>{seller}</yellow></gray>", mapOf("seller" to sellerName)))
         audience.sendMessage(

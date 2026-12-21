@@ -71,7 +71,11 @@ class StressTestServiceTest {
         // Database state must be rolled back to ACTIVE so items never vanish
         val updatedItem = dao.getItemById(itemId)
         assertNotNull(updatedItem)
-        assertEquals(MarketItemStatus.ACTIVE, updatedItem?.status, "Item status must be restored to ACTIVE after stress test")
+        assertEquals(
+            MarketItemStatus.ACTIVE,
+            updatedItem?.status,
+            "Item status must be restored to ACTIVE after stress test",
+        )
     }
 
     @Test
@@ -104,7 +108,11 @@ class StressTestServiceTest {
         // Database state must also be rolled back to ACTIVE
         val updatedItem50 = dao.getItemById(itemId)
         assertNotNull(updatedItem50)
-        assertEquals(MarketItemStatus.ACTIVE, updatedItem50?.status, "Item status must be restored to ACTIVE after 50-thread test")
+        assertEquals(
+            MarketItemStatus.ACTIVE,
+            updatedItem50?.status,
+            "Item status must be restored to ACTIVE after 50-thread test",
+        )
     }
 
     @Test

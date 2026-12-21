@@ -31,21 +31,24 @@ class MarketCommand(
         this.config = newConfig
     }
 
-    override fun onCommand(
-        sender: CommandSender,
-        command: Command,
-        label: String,
-        args: Array<out String>,
-    ): Boolean {
+    override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
         val prefix = config.getString("messages.prefix", "") ?: ""
 
         if (args.isEmpty()) {
             if (sender !is Player) {
-                MessageUtil.send(sender, config.getString("messages.player-only", "<red>プレイヤーのみ実行可能です。</red>"), prefix = prefix)
+                MessageUtil.send(
+                    sender,
+                    config.getString("messages.player-only", "<red>プレイヤーのみ実行可能です。</red>"),
+                    prefix = prefix,
+                )
                 return true
             }
             if (!sender.hasPermission("foliamarket.use")) {
-                MessageUtil.send(sender, config.getString("messages.no-permission", "<red>権限がありません。</red>"), prefix = prefix)
+                MessageUtil.send(
+                    sender,
+                    config.getString("messages.no-permission", "<red>権限がありません。</red>"),
+                    prefix = prefix,
+                )
                 return true
             }
             marketGui.openMarket(sender, 0)
@@ -55,11 +58,19 @@ class MarketCommand(
         when (args[0].lowercase()) {
             "sell" -> {
                 if (sender !is Player) {
-                    MessageUtil.send(sender, config.getString("messages.player-only", "<red>プレイヤーのみ実行可能です。</red>"), prefix = prefix)
+                    MessageUtil.send(
+                        sender,
+                        config.getString("messages.player-only", "<red>プレイヤーのみ実行可能です。</red>"),
+                        prefix = prefix,
+                    )
                     return true
                 }
                 if (!sender.hasPermission("foliamarket.sell")) {
-                    MessageUtil.send(sender, config.getString("messages.no-permission", "<red>権限がありません。</red>"), prefix = prefix)
+                    MessageUtil.send(
+                        sender,
+                        config.getString("messages.no-permission", "<red>権限がありません。</red>"),
+                        prefix = prefix,
+                    )
                     return true
                 }
                 if (args.size < 2) {
@@ -91,11 +102,19 @@ class MarketCommand(
 
             "search", "s" -> {
                 if (sender !is Player) {
-                    MessageUtil.send(sender, config.getString("messages.player-only", "<red>プレイヤーのみ実行可能です。</red>"), prefix = prefix)
+                    MessageUtil.send(
+                        sender,
+                        config.getString("messages.player-only", "<red>プレイヤーのみ実行可能です。</red>"),
+                        prefix = prefix,
+                    )
                     return true
                 }
                 if (!sender.hasPermission("foliamarket.use")) {
-                    MessageUtil.send(sender, config.getString("messages.no-permission", "<red>権限がありません。</red>"), prefix = prefix)
+                    MessageUtil.send(
+                        sender,
+                        config.getString("messages.no-permission", "<red>権限がありません。</red>"),
+                        prefix = prefix,
+                    )
                     return true
                 }
                 if (args.size < 2) {
@@ -123,11 +142,19 @@ class MarketCommand(
 
             "listings", "my" -> {
                 if (sender !is Player) {
-                    MessageUtil.send(sender, config.getString("messages.player-only", "<red>プレイヤーのみ実行可能です。</red>"), prefix = prefix)
+                    MessageUtil.send(
+                        sender,
+                        config.getString("messages.player-only", "<red>プレイヤーのみ実行可能です。</red>"),
+                        prefix = prefix,
+                    )
                     return true
                 }
                 if (!sender.hasPermission("foliamarket.use")) {
-                    MessageUtil.send(sender, config.getString("messages.no-permission", "<red>権限がありません。</red>"), prefix = prefix)
+                    MessageUtil.send(
+                        sender,
+                        config.getString("messages.no-permission", "<red>権限がありません。</red>"),
+                        prefix = prefix,
+                    )
                     return true
                 }
                 marketGui.openMyListings(sender, 0)
@@ -136,7 +163,11 @@ class MarketCommand(
 
             "reload" -> {
                 if (!sender.hasPermission("foliamarket.admin")) {
-                    MessageUtil.send(sender, config.getString("messages.no-permission", "<red>権限がありません。</red>"), prefix = prefix)
+                    MessageUtil.send(
+                        sender,
+                        config.getString("messages.no-permission", "<red>権限がありません。</red>"),
+                        prefix = prefix,
+                    )
                     return true
                 }
 
@@ -151,7 +182,11 @@ class MarketCommand(
 
             "debug" -> {
                 if (!sender.hasPermission("foliamarket.admin")) {
-                    MessageUtil.send(sender, config.getString("messages.no-permission", "<red>権限がありません。</red>"), prefix = prefix)
+                    MessageUtil.send(
+                        sender,
+                        config.getString("messages.no-permission", "<red>権限がありません。</red>"),
+                        prefix = prefix,
+                    )
                     return true
                 }
 
@@ -260,7 +295,9 @@ class MarketCommand(
             return suggestions.filter { it.startsWith(args[0], ignoreCase = true) }
         }
 
-        if (args[0].equals("debug", ignoreCase = true) && (!isDebugMode || !sender.hasPermission("foliamarket.admin"))) {
+        if (args[0].equals("debug", ignoreCase = true) &&
+            (!isDebugMode || !sender.hasPermission("foliamarket.admin"))
+        ) {
             return emptyList()
         }
 
@@ -273,14 +310,18 @@ class MarketCommand(
             }
         }
 
-        if (args.size == 3 && args[0].equals("debug", ignoreCase = true) && args[1].equals("stress", ignoreCase = true)) {
+        if (args.size == 3 && args[0].equals("debug", ignoreCase = true) &&
+            args[1].equals("stress", ignoreCase = true)
+        ) {
             if (sender.hasPermission("foliamarket.admin")) {
                 val activeIds = marketDao.getActiveItemIds(50).map { it.toString() }
                 return activeIds.filter { it.startsWith(args[2]) }
             }
         }
 
-        if (args.size == 4 && args[0].equals("debug", ignoreCase = true) && args[1].equals("stress", ignoreCase = true)) {
+        if (args.size == 4 && args[0].equals("debug", ignoreCase = true) &&
+            args[1].equals("stress", ignoreCase = true)
+        ) {
             if (sender.hasPermission("foliamarket.admin")) {
                 return listOf("10", "20", "50", "100").filter { it.startsWith(args[3]) }
             }

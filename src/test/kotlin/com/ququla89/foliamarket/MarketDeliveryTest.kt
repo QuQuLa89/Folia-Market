@@ -36,19 +36,12 @@ import kotlin.test.assertTrue
 
 class MarketDeliveryTest {
     private class QueuedScheduler : SchedulerAdapter {
-        data class Delivery(
-            val retired: (() -> Unit)?,
-            val task: Runnable,
-        )
+        data class Delivery(val retired: (() -> Unit)?, val task: Runnable)
 
         val asynchronous = ArrayDeque<Runnable>()
         val deliveries = ArrayDeque<Delivery>()
 
-        override fun runAtEntity(
-            entity: Entity,
-            retired: (() -> Unit)?,
-            task: Runnable,
-        ) {
+        override fun runAtEntity(entity: Entity, retired: (() -> Unit)?, task: Runnable) {
             deliveries.addLast(Delivery(retired, task))
         }
 
@@ -60,25 +53,17 @@ class MarketDeliveryTest {
             while (asynchronous.isNotEmpty()) asynchronous.removeFirst().run()
         }
 
-        override fun runAtLocation(
-            location: Location,
-            task: Runnable,
-        ) = error("Unexpected location task")
+        override fun runAtLocation(location: Location, task: Runnable) = error("Unexpected location task")
 
         override fun runGlobal(task: Runnable) = error("Unexpected global task")
 
-        override fun runTimerAsync(
-            intervalTicks: Long,
-            delayTicks: Long,
-            task: Runnable,
-        ): AutoCloseable = error("Unexpected timer")
+        override fun runTimerAsync(intervalTicks: Long, delayTicks: Long, task: Runnable): AutoCloseable =
+            error("Unexpected timer")
 
         override fun cancelAll() = Unit
     }
 
-    private class Fixture(
-        status: MarketItemStatus = MarketItemStatus.ACTIVE,
-    ) {
+    private class Fixture(status: MarketItemStatus = MarketItemStatus.ACTIVE) {
         val dao = mock(MarketDao::class.java)
         val economy = mock(EconomyService::class.java)
         val scheduler = QueuedScheduler()
@@ -97,7 +82,8 @@ class MarketDeliveryTest {
                 expiresAt = System.currentTimeMillis() + 60_000L,
                 status = status,
             )
-        val market = spy(MarketService(dao, economy, scheduler, YamlConfiguration(), Logger.getLogger("MarketDeliveryTest")))
+        val market =
+            spy(MarketService(dao, economy, scheduler, YamlConfiguration(), Logger.getLogger("MarketDeliveryTest")))
 
         init {
             `when`(player.uniqueId).thenReturn(UUID.randomUUID())
@@ -151,7 +137,10 @@ class MarketDeliveryTest {
                 verify(
                     f.economy,
                     never(),
-                ).deposit(org.mockito.ArgumentMatchers.any(OfflinePlayer::class.java) ?: f.player, org.mockito.ArgumentMatchers.eq(95.0))
+                ).deposit(
+                    org.mockito.ArgumentMatchers.any(OfflinePlayer::class.java) ?: f.player,
+                    org.mockito.ArgumentMatchers.eq(95.0),
+                )
             }
         }
     }
@@ -204,7 +193,9 @@ class MarketDeliveryTest {
     fun `invalid item data refunds the buyer and restores the sale`() {
         val f = Fixture()
         mockStatic(ItemStack::class.java).use { items ->
-            items.`when`<ItemStack> { ItemStack.deserializeBytes(f.bytes) }.thenThrow(IllegalArgumentException("Invalid item"))
+            items.`when`<ItemStack> {
+                ItemStack.deserializeBytes(f.bytes)
+            }.thenThrow(IllegalArgumentException("Invalid item"))
             val result = f.market.purchaseItem(f.player, 1L)
             f.scheduler.flushAsync()
             assertFalse(result.join())

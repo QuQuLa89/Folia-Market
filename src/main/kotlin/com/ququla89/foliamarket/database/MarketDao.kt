@@ -14,9 +14,7 @@ import java.util.logging.Logger
 /**
  * Data Access Object for marketplace items providing thread-safe, atomic operations.
  */
-class MarketDao(
-    private val databaseManager: DatabaseManager,
-) {
+class MarketDao(private val databaseManager: DatabaseManager) {
     /**
      * Inserts a new market listing and returns the generated primary key.
      */
@@ -25,15 +23,18 @@ class MarketDao(
     /**
      * Returns null when the seller's limit is reached. The write lock covers both the count and insert.
      */
-    fun insertItemIfBelowLimit(
-        item: MarketItem,
-        maxListings: Int,
-    ): Long? =
+    fun insertItemIfBelowLimit(item: MarketItem, maxListings: Int): Long? =
         databaseManager.getConnection().use { conn ->
             conn.createStatement().use { transaction ->
                 transaction.execute("BEGIN IMMEDIATE")
                 try {
-                    val id = if (countActiveItemsBySeller(conn, item.sellerUuid) >= maxListings) null else insertItem(conn, item)
+                    val id = if (countActiveItemsBySeller(conn, item.sellerUuid) >=
+                        maxListings
+                    ) {
+                        null
+                    } else {
+                        insertItem(conn, item)
+                    }
                     transaction.execute("COMMIT")
                     id
                 } catch (error: Exception) {
@@ -47,10 +48,7 @@ class MarketDao(
             }
         }
 
-    private fun insertItem(
-        conn: Connection,
-        item: MarketItem,
-    ): Long {
+    private fun insertItem(conn: Connection, item: MarketItem): Long {
         val sql =
             """
             INSERT INTO market_items (
@@ -173,12 +171,10 @@ class MarketDao(
     /**
      * Counts the number of active listings by a specific seller.
      */
-    fun countActiveItemsBySeller(sellerUuid: UUID): Int = databaseManager.getConnection().use { countActiveItemsBySeller(it, sellerUuid) }
+    fun countActiveItemsBySeller(sellerUuid: UUID): Int =
+        databaseManager.getConnection().use { countActiveItemsBySeller(it, sellerUuid) }
 
-    private fun countActiveItemsBySeller(
-        conn: Connection,
-        sellerUuid: UUID,
-    ): Int {
+    private fun countActiveItemsBySeller(conn: Connection, sellerUuid: UUID): Int {
         val now = System.currentTimeMillis()
         val sql =
             """
@@ -198,10 +194,7 @@ class MarketDao(
     /**
      * Retrieves all listings for a given seller, optionally filtered by status.
      */
-    fun getItemsBySeller(
-        sellerUuid: UUID,
-        status: MarketItemStatus? = null,
-    ): List<MarketItem> {
+    fun getItemsBySeller(sellerUuid: UUID, status: MarketItemStatus? = null): List<MarketItem> {
         val sql =
             if (status != null) {
                 "SELECT * FROM market_items WHERE seller_uuid = ? AND status = ? ORDER BY listed_at DESC"
@@ -230,11 +223,7 @@ class MarketDao(
      * Atomically updates status using Compare-And-Swap (CAS).
      * Returns true if and only if the item was in fromStatus and transitioned to toStatus.
      */
-    fun casUpdateStatus(
-        id: Long,
-        fromStatus: MarketItemStatus,
-        toStatus: MarketItemStatus,
-    ): Boolean {
+    fun casUpdateStatus(id: Long, fromStatus: MarketItemStatus, toStatus: MarketItemStatus): Boolean {
         val sql = "UPDATE market_items SET status = ? WHERE id = ? AND status = ?"
         databaseManager.getConnection().use { conn ->
             conn.prepareStatement(sql).use { stmt ->
@@ -291,19 +280,13 @@ class MarketDao(
     /**
      * Atomically updates status using Compare-And-Swap (CAS) with string parameters.
      */
-    fun updateItemStatusCas(
-        id: Long,
-        fromStatus: String,
-        toStatus: String,
-    ): Boolean = casUpdateStatus(id, MarketItemStatus.valueOf(fromStatus), MarketItemStatus.valueOf(toStatus))
+    fun updateItemStatusCas(id: Long, fromStatus: String, toStatus: String): Boolean =
+        casUpdateStatus(id, MarketItemStatus.valueOf(fromStatus), MarketItemStatus.valueOf(toStatus))
 
     /**
      * Updates the item_name (search index) for a specific item.
      */
-    fun updateItemName(
-        id: Long,
-        newName: String,
-    ): Boolean {
+    fun updateItemName(id: Long, newName: String): Boolean {
         val sql = "UPDATE market_items SET item_name = ? WHERE id = ?"
         databaseManager.getConnection().use { conn ->
             conn.prepareStatement(sql).use { stmt ->
@@ -359,16 +342,15 @@ class MarketDao(
         return updates.size
     }
 
-    private fun mapRow(rs: ResultSet): MarketItem =
-        MarketItem(
-            id = rs.getLong("id"),
-            sellerUuid = UUID.fromString(rs.getString("seller_uuid")),
-            sellerName = rs.getString("seller_name"),
-            itemName = rs.getString("item_name") ?: "",
-            itemBytes = rs.getBytes("item_bytes"),
-            price = rs.getDouble("price"),
-            listedAt = rs.getLong("listed_at"),
-            expiresAt = rs.getLong("expires_at"),
-            status = MarketItemStatus.valueOf(rs.getString("status")),
-        )
+    private fun mapRow(rs: ResultSet): MarketItem = MarketItem(
+        id = rs.getLong("id"),
+        sellerUuid = UUID.fromString(rs.getString("seller_uuid")),
+        sellerName = rs.getString("seller_name"),
+        itemName = rs.getString("item_name") ?: "",
+        itemBytes = rs.getBytes("item_bytes"),
+        price = rs.getDouble("price"),
+        listedAt = rs.getLong("listed_at"),
+        expiresAt = rs.getLong("expires_at"),
+        status = MarketItemStatus.valueOf(rs.getString("status")),
+    )
 }

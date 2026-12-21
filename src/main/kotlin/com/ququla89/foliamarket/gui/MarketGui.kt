@@ -98,10 +98,7 @@ class MarketGui(
         this.config = newConfig
     }
 
-    fun getMessage(
-        key: String,
-        default: String,
-    ): String = config.getString(key, default) ?: default
+    fun getMessage(key: String, default: String): String = config.getString(key, default) ?: default
 
     fun clearPlayerState(player: Player) {
         playerSlotState.remove(player)
@@ -173,10 +170,7 @@ class MarketGui(
     /**
      * Opens the player's own listings view.
      */
-    fun openMyListings(
-        player: Player,
-        page: Int = 0,
-    ) {
+    fun openMyListings(player: Player, page: Int = 0) {
         scheduler.runAsync {
             val items = dao.getItemsBySeller(player.uniqueId)
             val totalItems = items.size
@@ -210,10 +204,7 @@ class MarketGui(
     /**
      * Opens the purchase confirmation dialog.
      */
-    fun openConfirmDialog(
-        player: Player,
-        itemId: Long,
-    ) {
+    fun openConfirmDialog(player: Player, itemId: Long) {
         scheduler.runAsync {
             val item = dao.getItemById(itemId)
             if (item == null) {
@@ -241,7 +232,10 @@ class MarketGui(
                             meta.displayName(
                                 MessageUtil
                                     .parse(
-                                        config.getString("messages.gui-confirm-buy-button", "<green><b>✔ 購入を確定する</b></green>"),
+                                        config.getString(
+                                            "messages.gui-confirm-buy-button",
+                                            "<green><b>✔ 購入を確定する</b></green>",
+                                        ),
                                     ).decoration(TextDecoration.ITALIC, false),
                             )
                             meta.persistentDataContainer.set(actionKey, PersistentDataType.STRING, ACTION_BUY_CONFIRM)
@@ -277,11 +271,7 @@ class MarketGui(
     /**
      * Opens the listing cancellation confirmation dialog.
      */
-    fun openConfirmCancelDialog(
-        player: Player,
-        itemId: Long,
-        page: Int = 0,
-    ) {
+    fun openConfirmCancelDialog(player: Player, itemId: Long, page: Int = 0) {
         scheduler.runAsync {
             val item = dao.getItemById(itemId)
             if (item == null) {
@@ -325,7 +315,11 @@ class MarketGui(
                                     ),
                                 )
                             }
-                            meta.persistentDataContainer.set(actionKey, PersistentDataType.STRING, ACTION_CANCEL_CONFIRM)
+                            meta.persistentDataContainer.set(
+                                actionKey,
+                                PersistentDataType.STRING,
+                                ACTION_CANCEL_CONFIRM,
+                            )
                             meta.persistentDataContainer.set(itemIdKey, PersistentDataType.LONG, itemId)
                         }
                     }
@@ -503,102 +497,103 @@ class MarketGui(
         }
     }
 
-    private fun createSearchDisplay(searchKeyword: String?): ItemStack =
-        if (searchKeyword.isNullOrBlank()) {
-            ItemStack(Material.SPYGLASS).apply {
-                editMeta { meta ->
-                    meta.displayName(
-                        MessageUtil
-                            .parse(
-                                config.getString("messages.gui-search-button", "<aqua><b>🔍 商品を検索</b></aqua>"),
-                            ).decoration(TextDecoration.ITALIC, false),
-                    )
-                    meta.lore(
-                        listOf(
-                            Component.empty(),
-                            MessageUtil
-                                .parse(
-                                    config.getString("messages.gui-search-button-lore", "<gray>クリックしてチャットに検索コマンドを入力</gray>"),
-                                ).decoration(TextDecoration.ITALIC, false),
-                            Component.empty(),
-                        ),
-                    )
-                    meta.persistentDataContainer.set(actionKey, PersistentDataType.STRING, ACTION_SEARCH)
-                }
-            }
-        } else {
-            ItemStack(Material.BARRIER).apply {
-                editMeta { meta ->
-                    meta.displayName(
-                        MessageUtil
-                            .parse(
-                                config.getString("messages.gui-search-clear-button", "<red><b>❌ 検索を解除</b></red>"),
-                            ).decoration(TextDecoration.ITALIC, false),
-                    )
-                    meta.lore(
-                        listOf(
-                            Component.empty(),
-                            MessageUtil
-                                .parse(
-                                    config.getString(
-                                        "messages.gui-search-current",
-                                        "<gray>現在の検索条件: <yellow>{keyword}</yellow></gray>",
-                                    ),
-                                    mapOf("keyword" to searchKeyword),
-                                ).decoration(TextDecoration.ITALIC, false),
-                            MessageUtil
-                                .parse(
-                                    config.getString(
-                                        "messages.gui-search-clear-info",
-                                        "<yellow>▶ クリックして全件表示に戻る</yellow>",
-                                    ),
-                                ).decoration(TextDecoration.ITALIC, false),
-                            Component.empty(),
-                        ),
-                    )
-                    meta.persistentDataContainer.set(actionKey, PersistentDataType.STRING, ACTION_SEARCH_CLEAR)
-                }
-            }
-        }
-
-    private fun createSortDisplay(sortMode: MarketSortMode): ItemStack =
-        ItemStack(Material.HOPPER).apply {
+    private fun createSearchDisplay(searchKeyword: String?): ItemStack = if (searchKeyword.isNullOrBlank()) {
+        ItemStack(Material.SPYGLASS).apply {
             editMeta { meta ->
                 meta.displayName(
                     MessageUtil
                         .parse(
-                            config.getString("messages.gui-sort-title", "<gold><b>🧭 並び替え</b></gold>"),
+                            config.getString("messages.gui-search-button", "<aqua><b>🔍 商品を検索</b></aqua>"),
                         ).decoration(TextDecoration.ITALIC, false),
                 )
-                val lore = mutableListOf<Component>()
-                lore.add(Component.empty())
-                for (mode in MarketSortMode.entries) {
-                    if (mode == sortMode) {
-                        lore.add(
-                            MessageUtil
-                                .parse("<green><b>✔ ${mode.displayName}</b></green>")
-                                .decoration(TextDecoration.ITALIC, false),
-                        )
-                    } else {
-                        lore.add(
-                            MessageUtil
-                                .parse("<dark_gray>  ${mode.displayName}</dark_gray>")
-                                .decoration(TextDecoration.ITALIC, false),
-                        )
-                    }
-                }
-                lore.add(Component.empty())
-                lore.add(
-                    MessageUtil
-                        .parse(
-                            config.getString("messages.gui-sort-click-info", "<yellow>▶ クリックしてソート順を切り替える</yellow>"),
-                        ).decoration(TextDecoration.ITALIC, false),
+                meta.lore(
+                    listOf(
+                        Component.empty(),
+                        MessageUtil
+                            .parse(
+                                config.getString(
+                                    "messages.gui-search-button-lore",
+                                    "<gray>クリックしてチャットに検索コマンドを入力</gray>",
+                                ),
+                            ).decoration(TextDecoration.ITALIC, false),
+                        Component.empty(),
+                    ),
                 )
-                lore.add(Component.empty())
-                meta.lore(lore)
-                meta.persistentDataContainer.set(actionKey, PersistentDataType.STRING, ACTION_SORT)
+                meta.persistentDataContainer.set(actionKey, PersistentDataType.STRING, ACTION_SEARCH)
             }
         }
+    } else {
+        ItemStack(Material.BARRIER).apply {
+            editMeta { meta ->
+                meta.displayName(
+                    MessageUtil
+                        .parse(
+                            config.getString("messages.gui-search-clear-button", "<red><b>❌ 検索を解除</b></red>"),
+                        ).decoration(TextDecoration.ITALIC, false),
+                )
+                meta.lore(
+                    listOf(
+                        Component.empty(),
+                        MessageUtil
+                            .parse(
+                                config.getString(
+                                    "messages.gui-search-current",
+                                    "<gray>現在の検索条件: <yellow>{keyword}</yellow></gray>",
+                                ),
+                                mapOf("keyword" to searchKeyword),
+                            ).decoration(TextDecoration.ITALIC, false),
+                        MessageUtil
+                            .parse(
+                                config.getString(
+                                    "messages.gui-search-clear-info",
+                                    "<yellow>▶ クリックして全件表示に戻る</yellow>",
+                                ),
+                            ).decoration(TextDecoration.ITALIC, false),
+                        Component.empty(),
+                    ),
+                )
+                meta.persistentDataContainer.set(actionKey, PersistentDataType.STRING, ACTION_SEARCH_CLEAR)
+            }
+        }
+    }
+
+    private fun createSortDisplay(sortMode: MarketSortMode): ItemStack = ItemStack(Material.HOPPER).apply {
+        editMeta { meta ->
+            meta.displayName(
+                MessageUtil
+                    .parse(
+                        config.getString("messages.gui-sort-title", "<gold><b>🧭 並び替え</b></gold>"),
+                    ).decoration(TextDecoration.ITALIC, false),
+            )
+            val lore = mutableListOf<Component>()
+            lore.add(Component.empty())
+            for (mode in MarketSortMode.entries) {
+                if (mode == sortMode) {
+                    lore.add(
+                        MessageUtil
+                            .parse("<green><b>✔ ${mode.displayName}</b></green>")
+                            .decoration(TextDecoration.ITALIC, false),
+                    )
+                } else {
+                    lore.add(
+                        MessageUtil
+                            .parse("<dark_gray>  ${mode.displayName}</dark_gray>")
+                            .decoration(TextDecoration.ITALIC, false),
+                    )
+                }
+            }
+            lore.add(Component.empty())
+            lore.add(
+                MessageUtil
+                    .parse(
+                        config.getString("messages.gui-sort-click-info", "<yellow>▶ クリックしてソート順を切り替える</yellow>"),
+                    ).decoration(TextDecoration.ITALIC, false),
+            )
+            lore.add(Component.empty())
+            meta.lore(lore)
+            meta.persistentDataContainer.set(actionKey, PersistentDataType.STRING, ACTION_SORT)
+        }
+    }
 
     private fun createBalanceDisplay(player: Player): ItemStack {
         val balance = economyService.getBalance(player)
@@ -630,10 +625,7 @@ class MarketGui(
         }
     }
 
-    private fun createItemDisplay(
-        item: MarketItem,
-        isOwnListing: Boolean,
-    ): ItemStack {
+    private fun createItemDisplay(item: MarketItem, isOwnListing: Boolean): ItemStack {
         val original = ItemSerializer.fromByteArray(item.itemBytes)
         val display = original.clone()
 
@@ -752,10 +744,9 @@ class MarketGui(
         return display
     }
 
-    private fun createFillerPane(): ItemStack =
-        ItemStack(Material.GRAY_STAINED_GLASS_PANE).apply {
-            editMeta { meta ->
-                meta.displayName(Component.text(" ").color(NamedTextColor.DARK_GRAY))
-            }
+    private fun createFillerPane(): ItemStack = ItemStack(Material.GRAY_STAINED_GLASS_PANE).apply {
+        editMeta { meta ->
+            meta.displayName(Component.text(" ").color(NamedTextColor.DARK_GRAY))
         }
+    }
 }
