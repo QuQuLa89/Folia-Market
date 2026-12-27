@@ -83,7 +83,7 @@ class MarketCommand(
                 }
 
                 val price = args[1].toDoubleOrNull()
-                if (price == null || price <= 0.0) {
+                if (price == null || !price.isFinite() || price <= 0.0) {
                     MessageUtil.send(
                         sender,
                         config.getString("messages.invalid-price", "<red>有効な数値を入力してください。</red>"),

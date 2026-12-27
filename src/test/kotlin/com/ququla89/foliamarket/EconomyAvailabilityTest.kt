@@ -116,6 +116,10 @@ class EconomyAvailabilityTest {
             it.getArgument<Runnable>(0).run()
             null
         }.`when`(scheduler).runAsync(org.mockito.ArgumentMatchers.any(Runnable::class.java) ?: Runnable {})
+        doAnswer {
+            it.getArgument<Runnable>(0).run()
+            null
+        }.`when`(scheduler).runGlobal(org.mockito.ArgumentMatchers.any(Runnable::class.java) ?: Runnable {})
         val market = MarketService(dao, economy, scheduler, YamlConfiguration(), logger)
 
         assertFalse(market.purchaseItem(player, 1L).join())
