@@ -55,11 +55,17 @@ class FoliaMarketPlugin : JavaPlugin() {
         databaseManager = DatabaseManager(dataFolder, poolSize, timeoutMs, logger)
         marketDao = MarketDao(databaseManager)
 
-        // 2.5 Initialize translation dictionary & backfill search index for existing items
+        // 2.5 Initialize translation dictionary & backfill search index for unindexed items asynchronously
         ItemTranslationManager.load()
-        val backfilledCount = marketDao.backfillSearchIndexes(logger)
-        if (backfilledCount > 0) {
-            logger.info("既存出品 $backfilledCount 件の検索インデックスを日本語対応に自動更新しました。")
+        schedulerAdapter.runAsync {
+            try {
+                val backfilledCount = marketDao.backfillSearchIndexes(logger)
+                if (backfilledCount > 0) {
+                    logger.info("既存出品 $backfilledCount 件の検索インデックスを日本語対応に自動更新しました。")
+                }
+            } catch (e: Exception) {
+                logger.warning("検索インデックスのバックフィル中にエラーが発生しました: ${e.message}")
+            }
         }
 
         // 3. Initialize economy

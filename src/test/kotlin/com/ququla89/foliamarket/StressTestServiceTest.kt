@@ -5,6 +5,7 @@ import com.ququla89.foliamarket.database.MarketDao
 import com.ququla89.foliamarket.database.model.MarketItem
 import com.ququla89.foliamarket.database.model.MarketItemStatus
 import com.ququla89.foliamarket.engine.StressTestService
+import org.bukkit.configuration.file.YamlConfiguration
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -13,7 +14,14 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.eq
+import org.mockito.Mockito.never
+import org.mockito.Mockito.spy
+import org.mockito.Mockito.verify
 import java.io.File
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.logging.Logger
 
@@ -140,5 +148,53 @@ class StressTestServiceTest {
         assertEquals(0, result.errorCount)
         assertTrue(result.isFailed)
         assertFalse(result.isDupeDetected)
+    }
+
+    @Test
+    fun testStressTestDoesNotMutateProductionListingAndCleansUpTempRecord() {
+        val spyDao = spy(dao)
+        val isolatedService = StressTestService(dao = spyDao, logger = logger)
+        val sellerUuid = UUID.randomUUID()
+        val itemId =
+            spyDao.insertItem(
+                MarketItem(
+                    sellerUuid = sellerUuid,
+                    sellerName = "ProdSeller",
+                    itemName = "Prod Sword",
+                    itemBytes = byteArrayOf(11, 22, 33),
+                    price = 1000.0,
+                    listedAt = System.currentTimeMillis(),
+                    expiresAt = System.currentTimeMillis() + 3600000L,
+                    status = MarketItemStatus.ACTIVE,
+                ),
+            )
+
+        val result = isolatedService.executeTest(itemId, 16)
+        assertTrue(result.isPassed)
+        assertEquals(1, result.successCount)
+        assertEquals(15, result.alreadySoldCount)
+
+        // Production listing must never be updated by CAS
+        verify(spyDao, never()).casUpdateStatus(
+            eq(itemId),
+            any(MarketItemStatus::class.java) ?: MarketItemStatus.ACTIVE,
+            any(MarketItemStatus::class.java) ?: MarketItemStatus.SOLD,
+        )
+
+        // Temporary record must be deleted in finally, leaving only the original production row
+        assertEquals(1, dao.countActiveItems())
+        assertEquals(1, dao.countItemsBySeller(sellerUuid))
+        assertEquals(MarketItemStatus.ACTIVE, dao.getItemById(itemId)?.status)
+    }
+
+    @Test
+    fun testDefaultConfigDisablesDebugMode() {
+        val stream = this::class.java.classLoader.getResourceAsStream("config.yml")
+        assertNotNull(stream, "config.yml must exist on test classpath")
+        val config =
+            stream!!.use { input ->
+                YamlConfiguration.loadConfiguration(InputStreamReader(input, StandardCharsets.UTF_8))
+            }
+        assertFalse(config.getBoolean("debug-mode", true), "debug-mode must default to false")
     }
 }

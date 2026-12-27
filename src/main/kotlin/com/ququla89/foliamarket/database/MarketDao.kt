@@ -192,22 +192,68 @@ class MarketDao(private val databaseManager: DatabaseManager) {
     }
 
     /**
-     * Retrieves all listings for a given seller, optionally filtered by status.
+     * Counts all listings for a given seller, optionally filtered by status.
      */
-    fun getItemsBySeller(sellerUuid: UUID, status: MarketItemStatus? = null): List<MarketItem> {
+    fun countItemsBySeller(sellerUuid: UUID, status: MarketItemStatus? = null): Int {
         val sql =
             if (status != null) {
-                "SELECT * FROM market_items WHERE seller_uuid = ? AND status = ? ORDER BY listed_at DESC"
+                "SELECT COUNT(*) FROM market_items WHERE seller_uuid = ? AND status = ?"
             } else {
-                "SELECT * FROM market_items WHERE seller_uuid = ? ORDER BY listed_at DESC"
+                "SELECT COUNT(*) FROM market_items WHERE seller_uuid = ?"
             }
 
-        val list = ArrayList<MarketItem>()
         databaseManager.getConnection().use { conn ->
             conn.prepareStatement(sql).use { stmt ->
                 stmt.setString(1, sellerUuid.toString())
                 if (status != null) {
                     stmt.setString(2, status.name)
+                }
+                stmt.executeQuery().use { rs ->
+                    return if (rs.next()) rs.getInt(1) else 0
+                }
+            }
+        }
+    }
+
+    /**
+     * Retrieves listings for a given seller with SQL pagination, optionally filtered by status.
+     */
+    fun getItemsBySeller(
+        sellerUuid: UUID,
+        status: MarketItemStatus? = null,
+        offset: Int = 0,
+        limit: Int = DEFAULT_SELLER_PAGE_LIMIT,
+    ): List<MarketItem> {
+        val safeOffset = offset.coerceAtLeast(0)
+        val safeLimit = limit.coerceAtLeast(1)
+        val sql =
+            if (status != null) {
+                """
+                SELECT * FROM market_items
+                WHERE seller_uuid = ? AND status = ?
+                ORDER BY listed_at DESC
+                LIMIT ? OFFSET ?
+                """.trimIndent()
+            } else {
+                """
+                SELECT * FROM market_items
+                WHERE seller_uuid = ?
+                ORDER BY listed_at DESC
+                LIMIT ? OFFSET ?
+                """.trimIndent()
+            }
+
+        val list = ArrayList<MarketItem>(safeLimit)
+        databaseManager.getConnection().use { conn ->
+            conn.prepareStatement(sql).use { stmt ->
+                stmt.setString(1, sellerUuid.toString())
+                if (status != null) {
+                    stmt.setString(2, status.name)
+                    stmt.setInt(3, safeLimit)
+                    stmt.setInt(4, safeOffset)
+                } else {
+                    stmt.setInt(2, safeLimit)
+                    stmt.setInt(3, safeOffset)
                 }
                 stmt.executeQuery().use { rs ->
                     while (rs.next()) {
@@ -217,6 +263,19 @@ class MarketDao(private val databaseManager: DatabaseManager) {
             }
         }
         return list
+    }
+
+    /**
+     * Deletes a listing by its unique ID.
+     */
+    fun deleteItem(id: Long): Boolean {
+        val sql = "DELETE FROM market_items WHERE id = ?"
+        databaseManager.getConnection().use { conn ->
+            conn.prepareStatement(sql).use { stmt ->
+                stmt.setLong(1, id)
+                return stmt.executeUpdate() > 0
+            }
+        }
     }
 
     /**
@@ -298,48 +357,74 @@ class MarketDao(private val databaseManager: DatabaseManager) {
     }
 
     /**
-     * Backfills search indexes for existing items in the database by deserializing
-     * item bytes and building full Japanese + English search keywords.
+     * Backfills search indexes for unindexed items in the database in bounded batches
+     * by deserializing item bytes and building full Japanese + English search keywords.
      */
-    fun backfillSearchIndexes(logger: Logger? = null): Int {
-        val updates = ArrayList<Pair<Long, String>>()
-        val selectSql = "SELECT id, item_bytes, item_name FROM market_items"
+    fun backfillSearchIndexes(logger: Logger? = null, batchSize: Int = DEFAULT_BACKFILL_BATCH_SIZE): Int {
+        val safeBatchSize = batchSize.coerceAtLeast(1)
+        val selectSql =
+            """
+            SELECT id, item_bytes, item_name FROM market_items
+            WHERE (item_name IS NULL OR TRIM(item_name) = '') AND id > ?
+            ORDER BY id ASC
+            LIMIT ?
+            """.trimIndent()
+        val updateSql = "UPDATE market_items SET item_name = ? WHERE id = ?"
+
+        var totalUpdated = 0
+        var lastId = 0L
 
         databaseManager.getConnection().use { conn ->
-            conn.prepareStatement(selectSql).use { stmt ->
-                stmt.executeQuery().use { rs ->
-                    while (rs.next()) {
-                        val id = rs.getLong("id")
-                        val bytes = rs.getBytes("item_bytes") ?: continue
-                        val currentName = rs.getString("item_name") ?: ""
-                        try {
-                            val item = ItemSerializer.fromByteArray(bytes)
-                            val searchIndex = ItemTranslationManager.buildSearchIndex(item)
-                            if (searchIndex.isNotBlank() && searchIndex != currentName) {
-                                updates.add(id to searchIndex)
+            while (true) {
+                val updates = ArrayList<Pair<Long, String>>()
+                var fetchedCount = 0
+
+                conn.prepareStatement(selectSql).use { stmt ->
+                    stmt.setLong(1, lastId)
+                    stmt.setInt(2, safeBatchSize)
+                    stmt.executeQuery().use { rs ->
+                        while (rs.next()) {
+                            fetchedCount++
+                            val id = rs.getLong("id")
+                            lastId = id
+                            val bytes = rs.getBytes("item_bytes") ?: continue
+                            val currentName = rs.getString("item_name") ?: ""
+                            try {
+                                val item = ItemSerializer.fromByteArray(bytes)
+                                val searchIndex = ItemTranslationManager.buildSearchIndex(item)
+                                if (searchIndex.isNotBlank() && searchIndex != currentName) {
+                                    updates.add(id to searchIndex)
+                                }
+                            } catch (e: Exception) {
+                                logger?.fine("Skipping backfill for item $id: ${e.message}")
                             }
-                        } catch (e: Exception) {
-                            logger?.fine("Skipping backfill for item $id: ${e.message}")
                         }
                     }
                 }
-            }
 
-            if (updates.isEmpty()) {
-                return 0
-            }
-
-            val updateSql = "UPDATE market_items SET item_name = ? WHERE id = ?"
-            conn.prepareStatement(updateSql).use { updateStmt ->
-                for ((id, newIndex) in updates) {
-                    updateStmt.setString(1, newIndex)
-                    updateStmt.setLong(2, id)
-                    updateStmt.addBatch()
+                if (updates.isNotEmpty()) {
+                    conn.prepareStatement(updateSql).use { updateStmt ->
+                        for ((id, newIndex) in updates) {
+                            updateStmt.setString(1, newIndex)
+                            updateStmt.setLong(2, id)
+                            updateStmt.addBatch()
+                        }
+                        updateStmt.executeBatch()
+                    }
+                    totalUpdated += updates.size
                 }
-                updateStmt.executeBatch()
+
+                if (fetchedCount < safeBatchSize) {
+                    break
+                }
             }
         }
-        return updates.size
+        return totalUpdated
+    }
+
+    companion object {
+        const val DEFAULT_SELLER_PAGE_LIMIT = 100
+        const val DEFAULT_BACKFILL_BATCH_SIZE = 100
     }
 
     private fun mapRow(rs: ResultSet): MarketItem = MarketItem(
