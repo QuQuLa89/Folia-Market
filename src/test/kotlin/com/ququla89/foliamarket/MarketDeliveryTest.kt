@@ -35,11 +35,21 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class MarketDeliveryTest {
+    private enum class ExecutionContext {
+        CALLER,
+        ASYNC,
+        GLOBAL,
+        ENTITY,
+    }
+
     private class QueuedScheduler : SchedulerAdapter {
         data class Delivery(val retired: (() -> Unit)?, val task: Runnable)
 
         val asynchronous = ArrayDeque<Runnable>()
+        val global = ArrayDeque<Runnable>()
         val deliveries = ArrayDeque<Delivery>()
+        var currentContext: ExecutionContext = ExecutionContext.CALLER
+            private set
 
         override fun runAtEntity(entity: Entity, retired: (() -> Unit)?, task: Runnable) {
             deliveries.addLast(Delivery(retired, task))
@@ -49,13 +59,48 @@ class MarketDeliveryTest {
             asynchronous.addLast(task)
         }
 
+        override fun runGlobal(task: Runnable) {
+            global.addLast(task)
+        }
+
+        fun runDelivery(delivery: Delivery, retired: Boolean = false) {
+            val previous = currentContext
+            currentContext = ExecutionContext.ENTITY
+            try {
+                if (retired) {
+                    delivery.retired!!.invoke()
+                } else {
+                    delivery.task.run()
+                }
+            } finally {
+                currentContext = previous
+            }
+        }
+
         fun flushAsync() {
-            while (asynchronous.isNotEmpty()) asynchronous.removeFirst().run()
+            while (asynchronous.isNotEmpty() || global.isNotEmpty()) {
+                while (asynchronous.isNotEmpty()) {
+                    val previous = currentContext
+                    currentContext = ExecutionContext.ASYNC
+                    try {
+                        asynchronous.removeFirst().run()
+                    } finally {
+                        currentContext = previous
+                    }
+                }
+                while (global.isNotEmpty()) {
+                    val previous = currentContext
+                    currentContext = ExecutionContext.GLOBAL
+                    try {
+                        global.removeFirst().run()
+                    } finally {
+                        currentContext = previous
+                    }
+                }
+            }
         }
 
         override fun runAtLocation(location: Location, task: Runnable) = error("Unexpected location task")
-
-        override fun runGlobal(task: Runnable) = error("Unexpected global task")
 
         override fun runTimerAsync(intervalTicks: Long, delayTicks: Long, task: Runnable): AutoCloseable =
             error("Unexpected timer")
@@ -121,10 +166,10 @@ class MarketDeliveryTest {
                 assertFalse(result.isDone)
                 val delivery = f.scheduler.deliveries.removeFirst()
                 if (retired) {
-                    delivery.retired!!.invoke()
+                    f.scheduler.runDelivery(delivery, retired = true)
                 } else {
                     `when`(f.player.isOnline).thenReturn(false)
-                    delivery.task.run()
+                    f.scheduler.runDelivery(delivery, retired = false)
                 }
                 // The retired callback only schedules compensation; it does not block an entity thread.
                 verify(f.economy, never()).deposit(f.player, 100.0)
@@ -157,10 +202,7 @@ class MarketDeliveryTest {
                 val result = f.market.purchaseItem(f.player, 1L)
                 f.scheduler.flushAsync()
                 assertFalse(result.isDone)
-                f.scheduler.deliveries
-                    .removeFirst()
-                    .task
-                    .run()
+                f.scheduler.runDelivery(f.scheduler.deliveries.removeFirst())
                 assertTrue(result.join())
                 verify(f.market).returnItemToPlayer(f.player, f.stack)
                 verify(f.economy, never()).deposit(seller, 95.0)
@@ -169,6 +211,98 @@ class MarketDeliveryTest {
                 verify(f.economy, never()).deposit(f.player, 100.0)
             }
         }
+    }
+
+    @Test
+    fun `purchase and rollback invoke Vault economy and Bukkit lookups only on global thread, never async`() {
+        val f = Fixture()
+        val seller = mock(OfflinePlayer::class.java)
+        val onlineSeller = mock(Player::class.java)
+        val recordedContexts = mutableListOf<Pair<String, ExecutionContext>>()
+
+        `when`(f.economy.has(f.player, 100.0)).thenAnswer {
+            recordedContexts.add("economy.has" to f.scheduler.currentContext)
+            true
+        }
+        `when`(f.economy.withdraw(f.player, 100.0)).thenAnswer {
+            recordedContexts.add("economy.withdraw" to f.scheduler.currentContext)
+            true
+        }
+        `when`(f.economy.deposit(seller, 95.0)).thenAnswer {
+            recordedContexts.add("economy.deposit.seller" to f.scheduler.currentContext)
+            true
+        }
+        `when`(f.dao.getItemById(1L)).thenAnswer {
+            recordedContexts.add("dao.getItemById" to f.scheduler.currentContext)
+            f.listing
+        }
+        `when`(f.dao.casUpdateStatus(1L, MarketItemStatus.ACTIVE, MarketItemStatus.SOLD)).thenAnswer {
+            recordedContexts.add("dao.cas.sold" to f.scheduler.currentContext)
+            true
+        }
+
+        mockStatic(ItemStack::class.java).use { items ->
+            mockStatic(Bukkit::class.java).use { bukkit ->
+                items.`when`<ItemStack> { ItemStack.deserializeBytes(f.bytes) }.thenReturn(f.stack)
+                bukkit.`when`<OfflinePlayer> { Bukkit.getOfflinePlayer(f.listing.sellerUuid) }.thenAnswer {
+                    recordedContexts.add("Bukkit.getOfflinePlayer" to f.scheduler.currentContext)
+                    seller
+                }
+                bukkit.`when`<Player?> { Bukkit.getPlayer(f.listing.sellerUuid) }.thenAnswer {
+                    recordedContexts.add("Bukkit.getPlayer" to f.scheduler.currentContext)
+                    onlineSeller
+                }
+
+                val result = f.market.purchaseItem(f.player, 1L)
+                f.scheduler.flushAsync()
+                f.scheduler.runDelivery(f.scheduler.deliveries.removeFirst())
+                f.scheduler.flushAsync()
+                assertTrue(result.join())
+            }
+        }
+
+        assertEquals(
+            listOf(
+                "dao.getItemById" to ExecutionContext.ASYNC,
+                "economy.has" to ExecutionContext.GLOBAL,
+                "dao.cas.sold" to ExecutionContext.ASYNC,
+                "economy.withdraw" to ExecutionContext.GLOBAL,
+                "Bukkit.getOfflinePlayer" to ExecutionContext.GLOBAL,
+                "economy.deposit.seller" to ExecutionContext.GLOBAL,
+                "Bukkit.getPlayer" to ExecutionContext.GLOBAL,
+            ),
+            recordedContexts,
+        )
+
+        // Verify rollback also runs refund on GLOBAL and DB restoration on ASYNC
+        val rollbackFixture = Fixture()
+        val rollbackContexts = mutableListOf<Pair<String, ExecutionContext>>()
+        `when`(rollbackFixture.economy.deposit(rollbackFixture.player, 100.0)).thenAnswer {
+            rollbackContexts.add("economy.deposit.refund" to rollbackFixture.scheduler.currentContext)
+            true
+        }
+        `when`(rollbackFixture.dao.casUpdateStatus(1L, MarketItemStatus.SOLD, MarketItemStatus.ACTIVE)).thenAnswer {
+            rollbackContexts.add("dao.cas.restore" to rollbackFixture.scheduler.currentContext)
+            true
+        }
+        mockStatic(ItemStack::class.java).use { items ->
+            items.`when`<ItemStack> {
+                ItemStack.deserializeBytes(rollbackFixture.bytes)
+            }.thenReturn(rollbackFixture.stack)
+            val result = rollbackFixture.market.purchaseItem(rollbackFixture.player, 1L)
+            rollbackFixture.scheduler.flushAsync()
+            rollbackFixture.scheduler.runDelivery(rollbackFixture.scheduler.deliveries.removeFirst(), retired = true)
+            rollbackFixture.scheduler.flushAsync()
+            assertFalse(result.join())
+        }
+
+        assertEquals(
+            listOf(
+                "economy.deposit.refund" to ExecutionContext.GLOBAL,
+                "dao.cas.restore" to ExecutionContext.ASYNC,
+            ),
+            rollbackContexts,
+        )
     }
 
     @Test

@@ -60,7 +60,7 @@ class MarketService(
             return future
         }
 
-        if (price < minPrice || price > maxPrice) {
+        if (!price.isFinite() || price < minPrice || price > maxPrice) {
             MessageUtil.send(
                 player,
                 config.getString("messages.price-out-of-range", "<red>価格が範囲外です</red>"),
@@ -196,9 +196,6 @@ class MarketService(
         }
 
         scheduler.runAsync {
-            var reservedItem: MarketItem? = null
-            var charged = false
-            var delivered = false
             try {
                 val item = dao.getItemById(itemId)
                 if (item == null || item.status != MarketItemStatus.ACTIVE ||
@@ -223,127 +220,175 @@ class MarketService(
                     return@runAsync
                 }
 
-                // Balance pre-check
-                if (!economyService.has(buyer, item.price)) {
-                    scheduler.runAtEntity(buyer) {
-                        MessageUtil.send(
-                            buyer,
-                            config.getString("messages.buy-insufficient-funds", "<red>残高不足です</red>"),
-                            mapOf(
-                                "price" to "%,.2f".format(item.price),
-                                "currency" to economyService.getCurrencyName(),
-                            ),
-                            prefix,
-                        )
-                    }
-                    future.complete(false)
-                    return@runAsync
-                }
+                // Balance pre-check on the global/main thread (Vault Economy API is not async-safe)
+                scheduler.runGlobal {
+                    try {
+                        if (!economyService.has(buyer, item.price)) {
+                            val currency = economyService.getCurrencyName()
+                            scheduler.runAtEntity(buyer) {
+                                MessageUtil.send(
+                                    buyer,
+                                    config.getString("messages.buy-insufficient-funds", "<red>残高不足です</red>"),
+                                    mapOf(
+                                        "price" to "%,.2f".format(item.price),
+                                        "currency" to currency,
+                                    ),
+                                    prefix,
+                                )
+                            }
+                            future.complete(false)
+                            return@runGlobal
+                        }
 
-                // Atomic CAS update: ACTIVE -> SOLD
-                val casSuccess = dao.casUpdateStatus(itemId, MarketItemStatus.ACTIVE, MarketItemStatus.SOLD)
-                if (!casSuccess) {
-                    scheduler.runAtEntity(buyer) {
-                        MessageUtil.send(
-                            buyer,
-                            config.getString("messages.buy-failed-already-sold", "<red>売り切れました</red>"),
-                            prefix = prefix,
-                        )
-                    }
-                    future.complete(false)
-                    return@runAsync
-                }
-                reservedItem = item
+                        // Atomic CAS update: ACTIVE -> SOLD on an async DB thread
+                        scheduler.runAsync {
+                            try {
+                                val casSuccess =
+                                    dao.casUpdateStatus(itemId, MarketItemStatus.ACTIVE, MarketItemStatus.SOLD)
+                                if (!casSuccess) {
+                                    scheduler.runAtEntity(buyer) {
+                                        MessageUtil.send(
+                                            buyer,
+                                            config.getString("messages.buy-failed-already-sold", "<red>売り切れました</red>"),
+                                            prefix = prefix,
+                                        )
+                                    }
+                                    future.complete(false)
+                                    return@runAsync
+                                }
 
-                // Financial transaction
-                val withdrawSuccess = economyService.withdraw(buyer, item.price)
-                if (!withdrawSuccess) {
-                    // Rollback CAS if withdrawal failed
-                    rollbackPurchase(buyer, itemId, item, false, future)
-                    scheduler.runAtEntity(buyer) {
-                        MessageUtil.send(buyer, "<red>残高の引き落としに失敗しました。</red>", prefix = prefix)
-                    }
-                    return@runAsync
-                }
-                charged = true
+                                // Financial transaction on the global/main thread
+                                scheduler.runGlobal {
+                                    var charged = false
+                                    var delivered = false
+                                    try {
+                                        val withdrawSuccess = economyService.withdraw(buyer, item.price)
+                                        if (!withdrawSuccess) {
+                                            // Rollback CAS if withdrawal failed
+                                            rollbackPurchase(buyer, itemId, item, false, future)
+                                            scheduler.runAtEntity(buyer) {
+                                                MessageUtil.send(buyer, "<red>残高の引き落としに失敗しました。</red>", prefix = prefix)
+                                            }
+                                            return@runGlobal
+                                        }
+                                        charged = true
 
-                val taxAmount = item.price * (taxPercent / 100.0)
-                val netPrice = item.price - taxAmount
+                                        val taxAmount = item.price * (taxPercent / 100.0)
+                                        val netPrice = item.price - taxAmount
+                                        val currency = economyService.getCurrencyName()
 
-                val itemStack = ItemSerializer.fromByteArray(item.itemBytes)
-                val displayName = getItemDisplayName(itemStack)
+                                        val itemStack = ItemSerializer.fromByteArray(item.itemBytes)
+                                        val displayName = getItemDisplayName(itemStack)
 
-                // Deliver item and receipt on buyer's entity thread
-                scheduler.runAtEntity(buyer, retired = { rollbackPurchase(buyer, itemId, item, true, future) }) {
-                    if (!buyer.isOnline) {
-                        rollbackPurchase(buyer, itemId, item, true, future)
-                        return@runAtEntity
-                    }
-                    val dropped = returnItemToPlayer(buyer, itemStack)
-                    delivered = true
-                    // Pay the seller only after delivery; retired buyers require only a buyer refund.
-                    scheduler.runAsync {
-                        try {
-                            val seller = Bukkit.getOfflinePlayer(item.sellerUuid)
-                            check(economyService.deposit(seller, netPrice)) { "Seller payment failed" }
-                            val onlineSeller = Bukkit.getPlayer(item.sellerUuid)
-                            if (onlineSeller != null) {
-                                scheduler.runAtEntity(onlineSeller) {
-                                    MessageUtil.send(
-                                        onlineSeller,
-                                        config.getString("messages.sale-notification", "<gold>売れました</gold>"),
-                                        mapOf(
-                                            "item" to displayName,
-                                            "buyer" to buyer.name,
-                                            "net_price" to "%,.2f".format(netPrice),
-                                            "tax_amount" to "%,.2f".format(taxAmount),
-                                            "currency" to economyService.getCurrencyName(),
-                                        ),
-                                        prefix,
-                                    )
+                                        // Deliver item and receipt on buyer's entity thread
+                                        scheduler.runAtEntity(
+                                            buyer,
+                                            retired = { rollbackPurchase(buyer, itemId, item, true, future) },
+                                        ) {
+                                            if (!buyer.isOnline) {
+                                                rollbackPurchase(buyer, itemId, item, true, future)
+                                                return@runAtEntity
+                                            }
+                                            val dropped = returnItemToPlayer(buyer, itemStack)
+                                            delivered = true
+                                            val buyerName = buyer.name
+                                            // Pay the seller on the global/main thread only after delivery;
+                                            // retired buyers require only a buyer refund.
+                                            scheduler.runGlobal {
+                                                try {
+                                                    val seller = Bukkit.getOfflinePlayer(item.sellerUuid)
+                                                    check(economyService.deposit(seller, netPrice)) {
+                                                        "Seller payment failed"
+                                                    }
+                                                    val onlineSeller = Bukkit.getPlayer(item.sellerUuid)
+                                                    if (onlineSeller != null) {
+                                                        val sellerCurrency = economyService.getCurrencyName()
+                                                        scheduler.runAtEntity(onlineSeller) {
+                                                            MessageUtil.send(
+                                                                onlineSeller,
+                                                                config.getString(
+                                                                    "messages.sale-notification",
+                                                                    "<gold>売れました</gold>",
+                                                                ),
+                                                                mapOf(
+                                                                    "item" to displayName,
+                                                                    "buyer" to buyerName,
+                                                                    "net_price" to "%,.2f".format(netPrice),
+                                                                    "tax_amount" to "%,.2f".format(taxAmount),
+                                                                    "currency" to sellerCurrency,
+                                                                ),
+                                                                prefix,
+                                                            )
+                                                        }
+                                                    }
+                                                } catch (error: Exception) {
+                                                    logger.severe(
+                                                        "Seller payout requires recovery: " +
+                                                            "item=$itemId seller=${item.sellerUuid} " +
+                                                            "amount=$netPrice: ${error.message}",
+                                                    )
+                                                }
+                                            }
+                                            future.complete(true)
+                                            if (dropped) {
+                                                MessageUtil.send(
+                                                    buyer,
+                                                    config.getString(
+                                                        "messages.buy-inventory-full",
+                                                        "<yellow>足元にドロップしました</yellow>",
+                                                    ),
+                                                    prefix = prefix,
+                                                )
+                                            }
+
+                                            MessageUtil.send(
+                                                buyer,
+                                                config.getString("messages.buy-success", "<green>購入しました</green>"),
+                                                mapOf(
+                                                    "item" to displayName,
+                                                    "price" to "%,.2f".format(item.price),
+                                                    "currency" to currency,
+                                                ),
+                                                prefix,
+                                            )
+
+                                            MessageUtil.sendReceipt(
+                                                buyer,
+                                                displayName,
+                                                itemStack.amount,
+                                                item.price,
+                                                currency,
+                                                item.sellerName,
+                                            )
+                                        }
+                                    } catch (e: Exception) {
+                                        logger.severe(
+                                            "Error during purchase of item $itemId by ${buyer.name}: ${e.message}",
+                                        )
+                                        if (!delivered && !future.isDone) {
+                                            rollbackPurchase(buyer, itemId, item, charged, future)
+                                        } else if (!future.isDone) {
+                                            future.completeExceptionally(e)
+                                        }
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                logger.severe("Error during purchase of item $itemId by ${buyer.name}: ${e.message}")
+                                if (!future.isDone) {
+                                    future.completeExceptionally(e)
                                 }
                             }
-                        } catch (error: Exception) {
-                            logger.severe(
-                                "Seller payout requires recovery: item=$itemId seller=${item.sellerUuid} amount=$netPrice: ${error.message}",
-                            )
+                        }
+                    } catch (e: Exception) {
+                        logger.severe("Error during purchase of item $itemId by ${buyer.name}: ${e.message}")
+                        if (!future.isDone) {
+                            future.completeExceptionally(e)
                         }
                     }
-                    future.complete(true)
-                    if (dropped) {
-                        MessageUtil.send(
-                            buyer,
-                            config.getString("messages.buy-inventory-full", "<yellow>足元にドロップしました</yellow>"),
-                            prefix = prefix,
-                        )
-                    }
-
-                    MessageUtil.send(
-                        buyer,
-                        config.getString("messages.buy-success", "<green>購入しました</green>"),
-                        mapOf(
-                            "item" to displayName,
-                            "price" to "%,.2f".format(item.price),
-                            "currency" to economyService.getCurrencyName(),
-                        ),
-                        prefix,
-                    )
-
-                    MessageUtil.sendReceipt(
-                        buyer,
-                        displayName,
-                        itemStack.amount,
-                        item.price,
-                        economyService.getCurrencyName(),
-                        item.sellerName,
-                    )
                 }
             } catch (e: Exception) {
                 logger.severe("Error during purchase of item $itemId by ${buyer.name}: ${e.message}")
-                val item = reservedItem
-                if (item != null && !delivered && !future.isDone) {
-                    rollbackPurchase(buyer, itemId, item, charged, future)
-                } else if (!future.isDone) {
+                if (!future.isDone) {
                     future.completeExceptionally(e)
                 }
             }
@@ -359,20 +404,38 @@ class MarketService(
         charged: Boolean,
         future: CompletableFuture<Boolean>,
     ) {
-        // Retired callbacks must not perform blocking database or economy work on the entity thread.
-        scheduler.runAsync {
-            try {
-                if (charged) check(economyService.deposit(buyer, item.price)) { "Buyer refund failed" }
-                check(dao.casUpdateStatus(itemId, MarketItemStatus.SOLD, MarketItemStatus.ACTIVE)) {
-                    "Sale rollback failed"
+        val restoreListing = {
+            scheduler.runAsync {
+                try {
+                    check(dao.casUpdateStatus(itemId, MarketItemStatus.SOLD, MarketItemStatus.ACTIVE)) {
+                        "Sale rollback failed"
+                    }
+                    future.complete(false)
+                } catch (error: Exception) {
+                    logger.severe(
+                        "Purchase recovery required: item=$itemId buyer=${buyer.uniqueId} price=${item.price}: ${error.message}",
+                    )
+                    future.completeExceptionally(error)
                 }
-                future.complete(false)
-            } catch (error: Exception) {
-                logger.severe(
-                    "Purchase recovery required: item=$itemId buyer=${buyer.uniqueId} price=${item.price}: ${error.message}",
-                )
-                future.completeExceptionally(error)
             }
+        }
+
+        // Retired callbacks must not perform blocking database or economy work on the entity thread.
+        // Vault economy refunds must run on the global/main thread before restoring the listing asynchronously.
+        if (charged) {
+            scheduler.runGlobal {
+                try {
+                    check(economyService.deposit(buyer, item.price)) { "Buyer refund failed" }
+                    restoreListing()
+                } catch (error: Exception) {
+                    logger.severe(
+                        "Purchase recovery required: item=$itemId buyer=${buyer.uniqueId} price=${item.price}: ${error.message}",
+                    )
+                    future.completeExceptionally(error)
+                }
+            }
+        } else {
+            restoreListing()
         }
     }
 
