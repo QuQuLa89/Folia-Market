@@ -8,9 +8,11 @@ import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
+import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.event.inventory.InventoryDragEvent
+import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.persistence.PersistentDataType
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -31,8 +33,11 @@ class GuiListener(private val marketGui: MarketGui, private val marketService: M
             event.isCancelled = true
         }
 
-        // Also prevent shift-clicking into market inventory from bottom inventory
-        if (event.isShiftClick) {
+        // Prevent shift-clicking, double-click collect-to-cursor, or moving items across inventories
+        if (event.isShiftClick ||
+            event.action == InventoryAction.COLLECT_TO_CURSOR ||
+            event.action == InventoryAction.MOVE_TO_OTHER_INVENTORY
+        ) {
             event.isCancelled = true
         }
 
@@ -187,5 +192,11 @@ class GuiListener(private val marketGui: MarketGui, private val marketService: M
         val player = event.player as? Player ?: return
         marketGui.clearPlayerState(player)
         clickDebounce.remove(player.uniqueId)
+    }
+
+    @EventHandler
+    fun onPlayerQuit(event: PlayerQuitEvent) {
+        marketGui.clearPlayerState(event.player)
+        clickDebounce.remove(event.player.uniqueId)
     }
 }

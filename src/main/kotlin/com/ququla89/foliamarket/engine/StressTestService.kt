@@ -139,10 +139,46 @@ class StressTestService(
     }
 
     /**
-     * Synchronously executes concurrent purchase attempts across multiple synchronized threads.
+     * Synchronously executes concurrent purchase attempts across multiple synchronized threads
+     * against a dedicated temporary listing cloned from [itemId], leaving the production listing untouched.
      * Accessible for direct unit testing.
      */
     fun executeTest(itemId: Long, threadCount: Int): StressTestResult {
+        val sourceItem = dao.getItemById(itemId)
+        if (sourceItem == null || sourceItem.status != MarketItemStatus.ACTIVE ||
+            sourceItem.expiresAt <= System.currentTimeMillis()
+        ) {
+            return StressTestResult(
+                itemId = itemId,
+                threadCount = threadCount,
+                successCount = 0,
+                alreadySoldCount = threadCount,
+                errorCount = 0,
+                elapsedMs = 0L,
+                winnerName = null,
+            )
+        }
+
+        val tempItem =
+            sourceItem.copy(
+                id = 0L,
+                sellerName = "${sourceItem.sellerName} [STRESS-TEST]",
+                itemName = "[STRESS-TEST] ${sourceItem.itemName}",
+                status = MarketItemStatus.ACTIVE,
+            )
+        val tempItemId = dao.insertItem(tempItem)
+        if (tempItemId <= 0L) {
+            return StressTestResult(
+                itemId = itemId,
+                threadCount = threadCount,
+                successCount = 0,
+                alreadySoldCount = 0,
+                errorCount = 1,
+                elapsedMs = 0L,
+                winnerName = null,
+            )
+        }
+
         val readyGate = CountDownLatch(threadCount)
         val startGate = CountDownLatch(1)
         val doneGate = CountDownLatch(threadCount)
@@ -163,7 +199,6 @@ class StressTestService(
         try {
             for (i in 1..threadCount) {
                 val dummyName = "Dummy-$i"
-                val dummyUuid = UUID.randomUUID()
 
                 executor.submit {
                     try {
@@ -171,8 +206,8 @@ class StressTestService(
                         readyGate.countDown()
                         startGate.await()
 
-                        // 1. Transaction pre-check: verify item status
-                        val item = dao.getItemById(itemId)
+                        // 1. Transaction pre-check: verify temporary item status
+                        val item = dao.getItemById(tempItemId)
                         if (item == null || item.status != MarketItemStatus.ACTIVE ||
                             item.expiresAt <= System.currentTimeMillis()
                         ) {
@@ -180,8 +215,9 @@ class StressTestService(
                             return@submit
                         }
 
-                        // 2. Atomic Compare-And-Swap (CAS) update: ACTIVE -> SOLD
-                        val casSuccess = dao.casUpdateStatus(itemId, MarketItemStatus.ACTIVE, MarketItemStatus.SOLD)
+                        // 2. Atomic Compare-And-Swap (CAS) update: ACTIVE -> SOLD on temporary record
+                        val casSuccess =
+                            dao.casUpdateStatus(tempItemId, MarketItemStatus.ACTIVE, MarketItemStatus.SOLD)
                         if (casSuccess) {
                             successCount.incrementAndGet()
                             successfulBuyers.add(dummyName)
@@ -208,16 +244,10 @@ class StressTestService(
             doneGate.await(60, TimeUnit.SECONDS)
             val elapsedMs = System.currentTimeMillis() - startTime
 
-            // If any worker succeeded, automatically roll back the item from SOLD to ACTIVE so items are never lost
-            val totalSuccess = successCount.get()
-            if (totalSuccess > 0) {
-                dao.casUpdateStatus(itemId, MarketItemStatus.SOLD, MarketItemStatus.ACTIVE)
-            }
-
             return StressTestResult(
                 itemId = itemId,
                 threadCount = threadCount,
-                successCount = totalSuccess,
+                successCount = successCount.get(),
                 alreadySoldCount = alreadySoldCount.get(),
                 errorCount = errorCount.get(),
                 elapsedMs = elapsedMs,
@@ -232,6 +262,12 @@ class StressTestService(
             } catch (ie: InterruptedException) {
                 executor.shutdownNow()
                 Thread.currentThread().interrupt()
+            } finally {
+                runCatching { dao.deleteItem(tempItemId) }.onFailure { error ->
+                    logger.warning(
+                        "[FoliaMarket] Failed to delete temporary stress-test item #$tempItemId: ${error.message}",
+                    )
+                }
             }
         }
     }
@@ -277,7 +313,7 @@ class StressTestService(
         if (result.successCount > 0) {
             MessageUtil.send(
                 sender,
-                "<gray>✔ テスト完了後、アイテム <b>#${result.itemId}</b> を自動ロールバックし、出品中(ACTIVE)に安全に復元しました。</gray>",
+                "<gray>✔ テストは一時レコード上で実行され、本番出品 <b>#${result.itemId}</b> を変更せず後始末を完了しました。</gray>",
             )
         }
         MessageUtil.send(sender, line)
@@ -297,7 +333,9 @@ class StressTestService(
                 "elapsed=${result.elapsedMs}ms, verdict=$verdict, winner=${result.winnerName ?: "none"}",
         )
         if (result.successCount > 0) {
-            logger.info("[FoliaMarket] [STRESS TEST] Rolled back item #${result.itemId} to ACTIVE status.")
+            logger.info(
+                "[FoliaMarket] [STRESS TEST] Cleaned up temporary record; production item #${result.itemId} untouched.",
+            )
         }
     }
 }

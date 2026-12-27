@@ -21,6 +21,7 @@ import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -65,9 +66,10 @@ class MarketGui(
     val itemIdKey = NamespacedKey(plugin, "market_item_id")
     val actionKey = NamespacedKey(plugin, "gui_action")
     val statusKey = NamespacedKey(plugin, "market_item_status")
+    val fillerKey = NamespacedKey(plugin, "folia_market_filler")
 
-    // Tracks open slot mapping per player for differential updates: slot -> MarketItem.id
-    private val playerSlotState = ConcurrentHashMap<Player, MutableMap<Int, Long>>()
+    // Tracks open slot mapping per player UUID for differential updates: slot -> MarketItem.id
+    private val playerSlotState = ConcurrentHashMap<UUID, MutableMap<Int, Long>>()
 
     companion object {
         const val PAGE_SIZE = 45
@@ -101,7 +103,11 @@ class MarketGui(
     fun getMessage(key: String, default: String): String = config.getString(key, default) ?: default
 
     fun clearPlayerState(player: Player) {
-        playerSlotState.remove(player)
+        clearPlayerState(player.uniqueId)
+    }
+
+    fun clearPlayerState(playerId: UUID) {
+        playerSlotState.remove(playerId)
     }
 
     /**
@@ -150,8 +156,12 @@ class MarketGui(
                     val title = MessageUtil.parse(titleStr, mapOf("keyword" to (searchKeyword ?: "")))
                     inventory = Bukkit.createInventory(newHolder, 54, title)
                     newHolder.setInventory(inventory)
-                    player.openInventory(inventory)
-                    playerSlotState[player] = ConcurrentHashMap()
+                    val openedView = player.openInventory(inventory)
+                    if (openedView == null) {
+                        playerSlotState.remove(player.uniqueId)
+                        return@runAtEntity
+                    }
+                    playerSlotState[player.uniqueId] = ConcurrentHashMap()
                 }
 
                 applyDifferentialMarketSlots(
@@ -172,12 +182,15 @@ class MarketGui(
      */
     fun openMyListings(player: Player, page: Int = 0) {
         scheduler.runAsync {
-            val items = dao.getItemsBySeller(player.uniqueId)
-            val totalItems = items.size
+            val totalItems = dao.countItemsBySeller(player.uniqueId)
             val totalPages = ((totalItems - 1) / PAGE_SIZE).coerceAtLeast(0)
             val validPage = page.coerceIn(0, totalPages)
-            val startIndex = validPage * PAGE_SIZE
-            val pagedItems = items.drop(startIndex).take(PAGE_SIZE)
+            val pagedItems =
+                dao.getItemsBySeller(
+                    sellerUuid = player.uniqueId,
+                    offset = validPage * PAGE_SIZE,
+                    limit = PAGE_SIZE,
+                )
 
             scheduler.runAtEntity(player) {
                 val titleStr = config.getString("gui.my-listings-title", "<gold>あなたの出品一覧</gold>")
@@ -374,7 +387,7 @@ class MarketGui(
         sortMode: MarketSortMode,
         searchKeyword: String?,
     ) {
-        val slotMap = playerSlotState.getOrPut(player) { ConcurrentHashMap() }
+        val slotMap = playerSlotState.getOrPut(player.uniqueId) { ConcurrentHashMap() }
 
         for (slot in 0 until PAGE_SIZE) {
             val previousId = slotMap[slot]
@@ -744,9 +757,10 @@ class MarketGui(
         return display
     }
 
-    private fun createFillerPane(): ItemStack = ItemStack(Material.GRAY_STAINED_GLASS_PANE).apply {
+    internal fun createFillerPane(): ItemStack = ItemStack(Material.GRAY_STAINED_GLASS_PANE).apply {
         editMeta { meta ->
             meta.displayName(Component.text(" ").color(NamedTextColor.DARK_GRAY))
+            meta.persistentDataContainer.set(fillerKey, PersistentDataType.BYTE, 1.toByte())
         }
     }
 }
