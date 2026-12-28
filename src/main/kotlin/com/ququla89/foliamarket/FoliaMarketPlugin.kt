@@ -17,6 +17,7 @@ import com.ququla89.foliamarket.util.ItemTranslationManager
 import org.bukkit.Bukkit
 import org.bukkit.command.CommandSender
 import org.bukkit.command.defaults.BukkitCommand
+import org.bukkit.configuration.file.FileConfiguration
 import org.bukkit.plugin.java.JavaPlugin
 
 /**
@@ -95,33 +96,16 @@ class FoliaMarketPlugin : JavaPlugin() {
             }
 
         // 8. Schedule reactive GUI refresh timer
-        val refreshIntervalSeconds = config.getLong("gui.refresh-interval-seconds", 5L)
-        if (refreshIntervalSeconds > 0) {
-            val refreshTicks = refreshIntervalSeconds * 20L
-            guiRefreshTaskHandle =
-                schedulerAdapter.runTimerAsync(
-                    intervalTicks = refreshTicks,
-                    delayTicks = refreshTicks,
-                ) {
-                    for (player in Bukkit.getOnlinePlayers()) {
-                        schedulerAdapter.runAtEntity(player) {
-                            if (!player.isOnline) return@runAtEntity
-                            val topInv = player.openInventory.topInventory
-                            val holder = topInv.holder
-                            if (holder is MarketHolder && holder.type == GuiType.MARKET) {
-                                marketGui.openMarket(player, holder.page, holder.sortMode, holder.searchKeyword)
-                            }
-                        }
-                    }
-                }
-        }
+        scheduleGuiRefreshTimer(config)
 
         logger.info("FoliaMarket v${pluginMeta.version} が正常に有効化されました。")
     }
 
     override fun onDisable() {
         expirationTaskHandle?.close()
+        expirationTaskHandle = null
         guiRefreshTaskHandle?.close()
+        guiRefreshTaskHandle = null
 
         if (::schedulerAdapter.isInitialized) {
             schedulerAdapter.cancelAll()
@@ -140,6 +124,29 @@ class FoliaMarketPlugin : JavaPlugin() {
         marketService.reloadConfig(newConfig)
         marketGui.reloadConfig(newConfig)
         marketCommand.reloadConfig(newConfig)
+        scheduleGuiRefreshTimer(newConfig)
+    }
+
+    private fun scheduleGuiRefreshTimer(targetConfig: FileConfiguration) {
+        val refreshIntervalSeconds =
+            targetConfig.getLong("gui.refresh-interval-seconds", DEFAULT_GUI_REFRESH_INTERVAL_SECONDS)
+        guiRefreshTaskHandle =
+            rescheduleGuiRefreshTask(
+                currentHandle = guiRefreshTaskHandle,
+                refreshIntervalSeconds = refreshIntervalSeconds,
+                scheduler = schedulerAdapter,
+            ) {
+                for (player in Bukkit.getOnlinePlayers()) {
+                    schedulerAdapter.runAtEntity(player) {
+                        if (!player.isOnline) return@runAtEntity
+                        val topInv = player.openInventory.topInventory
+                        val holder = topInv.holder
+                        if (holder is MarketHolder && holder.type == GuiType.MARKET) {
+                            marketGui.openMarket(player, holder.page, holder.sortMode, holder.searchKeyword)
+                        }
+                    }
+                }
+            }
     }
 
     private fun registerMarketCommand() {
@@ -176,5 +183,29 @@ class FoliaMarketPlugin : JavaPlugin() {
         true
     } catch (e: ClassNotFoundException) {
         false
+    }
+
+    companion object {
+        private const val DEFAULT_GUI_REFRESH_INTERVAL_SECONDS = 5L
+        internal const val MAX_GUI_REFRESH_INTERVAL_SECONDS = 86_400L
+
+        internal fun rescheduleGuiRefreshTask(
+            currentHandle: AutoCloseable?,
+            refreshIntervalSeconds: Long,
+            scheduler: SchedulerAdapter,
+            refreshAction: Runnable,
+        ): AutoCloseable? {
+            currentHandle?.close()
+            if (refreshIntervalSeconds <= 0L) {
+                return null
+            }
+            val clampedSeconds = refreshIntervalSeconds.coerceAtMost(MAX_GUI_REFRESH_INTERVAL_SECONDS)
+            val refreshTicks = clampedSeconds * 20L
+            return scheduler.runTimerAsync(
+                intervalTicks = refreshTicks,
+                delayTicks = refreshTicks,
+                task = refreshAction,
+            )
+        }
     }
 }

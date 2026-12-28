@@ -27,24 +27,50 @@ class MarketService(
     private var config: FileConfiguration,
     private val logger: Logger,
 ) {
-    var taxPercent: Double = config.getDouble("economy.tax-percent", 5.0)
+    var taxPercent: Double = DEFAULT_TAX_PERCENT
         private set
-    var minPrice: Double = config.getDouble("economy.min-price", 1.0)
+    var minPrice: Double = DEFAULT_MIN_PRICE
         private set
-    var maxPrice: Double = config.getDouble("economy.max-price", 1000000.0)
+    var maxPrice: Double = DEFAULT_MAX_PRICE
         private set
-    var durationHours: Long = config.getLong("market.listing-duration-hours", 72L)
+    var durationHours: Long = DEFAULT_DURATION_HOURS
         private set
-    var maxListingsPerPlayer: Int = config.getInt("market.max-listings-per-player", 10)
+    var maxListingsPerPlayer: Int = DEFAULT_MAX_LISTINGS_PER_PLAYER
         private set
+
+    init {
+        reloadConfig(config)
+    }
 
     fun reloadConfig(newConfig: FileConfiguration) {
         this.config = newConfig
-        this.taxPercent = newConfig.getDouble("economy.tax-percent", 5.0)
-        this.minPrice = newConfig.getDouble("economy.min-price", 1.0)
-        this.maxPrice = newConfig.getDouble("economy.max-price", 1000000.0)
-        this.durationHours = newConfig.getLong("market.listing-duration-hours", 72L)
-        this.maxListingsPerPlayer = newConfig.getInt("market.max-listings-per-player", 10)
+        this.taxPercent =
+            newConfig
+                .getDouble("economy.tax-percent", DEFAULT_TAX_PERCENT)
+                .takeIf { it.isFinite() }
+                ?.coerceIn(MIN_TAX_PERCENT, MAX_TAX_PERCENT)
+                ?: DEFAULT_TAX_PERCENT
+        val clampedMinPrice =
+            newConfig
+                .getDouble("economy.min-price", DEFAULT_MIN_PRICE)
+                .takeIf { it.isFinite() }
+                ?.coerceIn(MIN_PRICE_BOUND, MAX_PRICE_BOUND)
+                ?: DEFAULT_MIN_PRICE
+        this.minPrice = clampedMinPrice
+        this.maxPrice =
+            newConfig
+                .getDouble("economy.max-price", DEFAULT_MAX_PRICE)
+                .takeIf { it.isFinite() }
+                ?.coerceIn(clampedMinPrice, MAX_PRICE_BOUND)
+                ?: maxOf(clampedMinPrice, DEFAULT_MAX_PRICE)
+        this.durationHours =
+            newConfig
+                .getLong("market.listing-duration-hours", DEFAULT_DURATION_HOURS)
+                .coerceIn(MIN_DURATION_HOURS, MAX_DURATION_HOURS)
+        this.maxListingsPerPlayer =
+            newConfig
+                .getInt("market.max-listings-per-player", DEFAULT_MAX_LISTINGS_PER_PLAYER)
+                .coerceIn(MIN_LISTINGS_PER_PLAYER, MAX_LISTINGS_PER_PLAYER)
     }
 
     /**
@@ -273,8 +299,9 @@ class MarketService(
                                         }
                                         charged = true
 
-                                        val taxAmount = item.price * (taxPercent / 100.0)
-                                        val netPrice = item.price - taxAmount
+                                        val clampedTaxPercent = taxPercent.coerceIn(MIN_TAX_PERCENT, MAX_TAX_PERCENT)
+                                        val taxAmount = item.price * (clampedTaxPercent / 100.0)
+                                        val netPrice = (item.price - taxAmount).coerceAtLeast(0.0)
                                         val currency = economyService.getCurrencyName()
 
                                         val itemStack = ItemSerializer.fromByteArray(item.itemBytes)
@@ -546,4 +573,20 @@ class MarketService(
     private fun getItemDisplayName(item: ItemStack): String = ItemTranslationManager.getDisplayName(item)
 
     private fun getPrefix(): String = config.getString("messages.prefix", "") ?: ""
+
+    companion object {
+        private const val DEFAULT_TAX_PERCENT = 5.0
+        private const val MIN_TAX_PERCENT = 0.0
+        private const val MAX_TAX_PERCENT = 100.0
+        private const val DEFAULT_MIN_PRICE = 1.0
+        private const val DEFAULT_MAX_PRICE = 1_000_000.0
+        private const val MIN_PRICE_BOUND = 0.01
+        private const val MAX_PRICE_BOUND = 1_000_000_000_000.0
+        private const val DEFAULT_DURATION_HOURS = 72L
+        private const val MIN_DURATION_HOURS = 1L
+        private const val MAX_DURATION_HOURS = 8_760L
+        private const val DEFAULT_MAX_LISTINGS_PER_PLAYER = 10
+        private const val MIN_LISTINGS_PER_PLAYER = 1
+        private const val MAX_LISTINGS_PER_PLAYER = 1_000
+    }
 }
